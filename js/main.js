@@ -129,6 +129,119 @@ document.addEventListener('DOMContentLoaded', () => {
         updateDocumentaryProgress();
     }
 
+    // --- Swipeable photo frames (Community page) ---
+    // The track scrolls natively (swipe / trackpad); this adds arrows,
+    // position markers and arrow-key support on top.
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const arrowIcon = path => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`;
+
+    document.querySelectorAll('[data-photo-frame]').forEach(frame => {
+        const track = frame.querySelector('.photo-frame-track');
+        const slides = track ? Array.from(track.querySelectorAll('.photo-frame-slide')) : [];
+        if (slides.length < 2) return;
+
+        slides.forEach(slide => slide.setAttribute('draggable', 'false'));
+
+        // Hidden slides sit outside the scroll box, so some browsers never
+        // lazy-load them until swiped to. Fetch them once the first one loads.
+        const loadHiddenSlides = () => slides.slice(1).forEach(slide => { slide.loading = 'eager'; });
+        if (slides[0].complete) {
+            loadHiddenSlides();
+        } else {
+            slides[0].addEventListener('load', loadHiddenSlides, { once: true });
+        }
+
+        const makeArrow = (className, label, path) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = `photo-frame-btn ${className}`;
+            button.setAttribute('aria-label', label);
+            button.innerHTML = arrowIcon(path);
+            frame.appendChild(button);
+            return button;
+        };
+
+        const prevButton = makeArrow('photo-frame-prev', 'Previous photo', 'M15 5l-7 7 7 7');
+        const nextButton = makeArrow('photo-frame-next', 'Next photo', 'M9 5l7 7-7 7');
+
+        const dotsWrap = document.createElement('div');
+        dotsWrap.className = 'photo-frame-dots';
+        const dots = slides.map((slide, index) => {
+            const dot = document.createElement('button');
+            dot.type = 'button';
+            dot.className = 'photo-frame-dot';
+            dot.setAttribute('aria-label', `Show photo ${index + 1} of ${slides.length}`);
+            dot.addEventListener('click', () => goTo(index));
+            dotsWrap.appendChild(dot);
+            return dot;
+        });
+        frame.after(dotsWrap);
+
+        let currentIndex = -1;
+        let ticking = false;
+
+        function goTo(index, behavior) {
+            const target = Math.min(Math.max(index, 0), slides.length - 1);
+            track.scrollTo({
+                left: target * track.clientWidth,
+                behavior: behavior || (reducedMotion.matches ? 'auto' : 'smooth')
+            });
+        }
+
+        function updateFrame() {
+            ticking = false;
+            const width = track.clientWidth || 1;
+            const index = Math.min(Math.max(Math.round(track.scrollLeft / width), 0), slides.length - 1);
+            if (index === currentIndex) return;
+            currentIndex = index;
+
+            dots.forEach((dot, i) => {
+                dot.classList.toggle('is-active', i === index);
+                if (i === index) {
+                    dot.setAttribute('aria-current', 'true');
+                } else {
+                    dot.removeAttribute('aria-current');
+                }
+            });
+
+            // Keep keyboard focus on a usable arrow when one end is reached.
+            const atStart = index === 0;
+            const atEnd = index === slides.length - 1;
+            prevButton.disabled = false;
+            nextButton.disabled = false;
+            if (atStart && document.activeElement === prevButton) nextButton.focus();
+            if (atEnd && document.activeElement === nextButton) prevButton.focus();
+            prevButton.disabled = atStart;
+            nextButton.disabled = atEnd;
+        }
+
+        prevButton.addEventListener('click', () => goTo(currentIndex - 1));
+        nextButton.addEventListener('click', () => goTo(currentIndex + 1));
+
+        track.addEventListener('keydown', event => {
+            if (event.key === 'ArrowLeft') {
+                event.preventDefault();
+                goTo(currentIndex - 1);
+            } else if (event.key === 'ArrowRight') {
+                event.preventDefault();
+                goTo(currentIndex + 1);
+            }
+        });
+
+        track.addEventListener('scroll', () => {
+            if (!ticking) {
+                ticking = true;
+                window.requestAnimationFrame(updateFrame);
+            }
+        }, { passive: true });
+
+        // A width change leaves scrollLeft at the old pixel offset; realign it.
+        window.addEventListener('resize', () => goTo(currentIndex, 'auto'));
+
+        updateFrame();
+    });
+
     // --- Form Submission and Notification Logic ---
 
     const form = document.getElementById('contact-form');
